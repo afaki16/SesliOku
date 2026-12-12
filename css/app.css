@@ -118,6 +118,7 @@ a { color: var(--accent); }
   flex: 0 0 auto; border: 1px solid var(--line); background: var(--paper); border-radius: 99px;
   padding: 6px 12px; font-size: 14px; font-weight: 600; white-space: nowrap;
 }
+.pill.here { border-color: var(--accent); color: var(--accent); }
 .pill.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 
 .doc { padding: 18px 0 calc(var(--bar-h) + 40px + env(safe-area-inset-bottom)); font-family: var(--serif); font-size: 19px; line-height: 1.6; }
@@ -224,3 +225,6 @@ a { color: var(--accent); }
 .loading { display: grid; place-items: center; min-height: 60vh; color: var(--muted); text-align: center; gap: 12px; font-size: 15px; }
 .spin { width: 28px; height: 28px; border: 3px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* Parantez içi okunmuyorsa soluk göster */
+body.noparen .doc .par { opacity: .45; text-decoration: line-through; text-decoration-thickness: 1px; }

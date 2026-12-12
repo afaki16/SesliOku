@@ -33,13 +33,14 @@ const settings = Object.assign({
   headings: false,    // başlıkları oku
   myMode: 'dur',      // sıram gelince: dur | bekle | oku
   hideMine: false,    // kendi repliklerimi gizle (ezber)
+  parens: true,       // parantez içlerini oku
 }, store.get('ayarlar', {}));
 const saveSettings = () => store.set('ayarlar', settings);
 
 /* ---------------- Durum ---------------- */
 const S = {
   doc: null, key: '', meta: null, items: [], pos: 0, playing: false, run: 0,
-  docPrefs: { mine: [], gender: {} }, say: t => t, turnResolve: null, wake: null,
+  docPrefs: { mine: {}, gender: {} }, parts: [], partOf: [], say: t => t, turnResolve: null, wake: null,
 };
 
 /* ---------------- Kütüphaneler (gerektiğinde yüklenir) ---------------- */
@@ -167,8 +168,10 @@ function openLocal(paras, title, source) {
 async function renderReader({ paras, title, key, meta }) {
   stopAll();
   S.paras = paras; S.key = key; S.meta = meta || {}; S.pos = 0; S.items = [];
-  S.docPrefs = Object.assign({ mine: [], gender: {}, kind: null }, store.get('belge:' + key, {}));
+  S.docPrefs = Object.assign({ mine: {}, gender: {}, kind: null }, store.get('belge:' + key, {}));
+  if (Array.isArray(S.docPrefs.mine)) S.docPrefs.mine = {};
   S.doc = parseDoc(paras, { title, kind: S.docPrefs.kind || undefined });
+  computeParts();
   if (title) S.doc.title = title;
   else if (S.doc.title === 'Metin' && paras[0]) S.doc.title = paras[0].t.length > 50 ? paras[0].t.slice(0, 48) + '…' : paras[0].t;
   S.say = makePronouncer(S.doc.pron);
@@ -216,7 +219,7 @@ async function renderReader({ paras, title, key, meta }) {
     if (i > 0) { S.pos = i; highlight(false); scrollToCur(true); toast('Kaldığın yerden devam: ▶'); }
   }
   updateWhere();
-  if (isPlay && !S.docPrefs.mine.length && !store.get('rol-soruldu:' + key)) {
+  if (isPlay && !Object.keys(S.docPrefs.mine).length && !store.get('rol-soruldu:' + key)) {
     store.set('rol-soruldu:' + key, true);
     setTimeout(openRoles, 400);
   }
@@ -228,10 +231,65 @@ function colorOf(name) {
   const i = S.doc.characters.findIndex(c => c.name === name);
   return COLORS[(i < 0 ? hash(name) : i) % COLORS.length];
 }
-const isMine = b => b.type === 'line' && b.speakers.some(n => S.docPrefs.mine.includes(n));
+const isMine = b => b.type === 'line' && b.speakers.includes(S.docPrefs.mine[S.partOf[b.id]]);
+
+// Kat/bölüm: tiyatroda her başlık bir bölümdür; her bölümde tek karakter seçilir
+function computeParts() {
+  const hs = S.doc.kind === 'play' ? S.doc.sections : [];
+  S.parts = hs.map(h => ({ id: h.id, title: h.title }));
+  S.partOf = [];
+  let cur = -1;
+  for (const b of S.doc.blocks) { if (b.type === 'h' && S.doc.kind === 'play') cur = b.id; S.partOf[b.id] = cur; }
+  // Başlıktan önce replik varsa (ya da hiç başlık yoksa) "Tüm metin" bölümü
+  if (S.doc.blocks.some(b => b.type === 'line' && S.partOf[b.id] === -1)) S.parts.unshift({ id: -1, title: S.parts.length ? 'Başlangıç' : 'Tüm metin' });
+  S.parts.forEach(pt => {
+    const counts = new Map();
+    S.doc.blocks.forEach(b => {
+      if (b.type === 'line' && S.partOf[b.id] === pt.id && b.speakers[0] !== '*') b.speakers.forEach(n => counts.set(n, (counts.get(n) || 0) + 1));
+    });
+    pt.chars = S.doc.characters.filter(c => counts.has(c.name)).map(c => ({ name: c.name, lines: counts.get(c.name) }));
+  });
+  S.parts = S.parts.filter(pt => pt.chars.length);
+}
+function partAtPos() {
+  const it = S.items[S.pos];
+  const id = it ? S.partOf[it.b] : (S.parts[0] && S.parts[0].id);
+  return S.parts.find(p => p.id === id) || S.parts[0];
+}
+
+// Parantez içi aralıklarını bul (cümle sınırlarını aşsa bile)
+function parenRanges(text) {
+  const out = []; let depth = 0, st = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '(' || c === '[') { if (!depth++) st = i; }
+    else if ((c === ')' || c === ']') && depth) { if (!--depth) out.push([st, i + 1]); }
+  }
+  if (depth) out.push([st, text.length]);
+  return out;
+}
+function withoutParens(b, s, e) {
+  const rs = b._pr ||= parenRanges(b.text);
+  let out = '', i = s;
+  for (const [a, z] of rs) {
+    if (z <= s || a >= e) continue;
+    out += b.text.slice(i, Math.max(i, a)); i = Math.max(i, z);
+  }
+  return (out + b.text.slice(Math.min(i, e), e)).replace(/\s+([,.!?;:])/g, '$1').replace(/\s{2,}/g, ' ').trim();
+}
 
 function sentHTML(b) {
-  return b.sents.map((r, i) => `<span class="s" data-s="${i}">${esc(b.text.slice(r.s, r.e))}</span>`).join(' ');
+  const rs = b._pr ||= parenRanges(b.text);
+  const part = (s, e) => {
+    let h = '', i = s;
+    for (const [a, z] of rs) {
+      if (z <= s || a >= e) continue;
+      const a2 = Math.max(a, s), z2 = Math.min(z, e);
+      h += esc(b.text.slice(i, a2)) + `<span class="par">${esc(b.text.slice(a2, z2))}</span>`; i = z2;
+    }
+    return h + esc(b.text.slice(i, e));
+  };
+  return b.sents.map((r, i) => `<span class="s" data-s="${i}">${part(r.s, r.e)}</span>`).join(' ');
 }
 
 function renderDoc() {
@@ -283,9 +341,13 @@ function renderDoc() {
 function renderRolebar() {
   const bar = document.getElementById('rolebar');
   if (!bar) return;
-  const mine = S.docPrefs.mine;
-  bar.innerHTML = `<button class="pill${mine.length ? ' on' : ''}" id="b-roles">${mine.length ? 'Ben: ' + esc(mine.map(titleCase).join(', ')) : 'Karakterini seç'}</button>` +
-    S.doc.sections.filter(s => s.level === 1).map(s => `<button class="pill" data-sec="${s.id}">${esc(titleCase(s.title))}</button>`).join('');
+  const pt = partAtPos();
+  const me = pt && S.docPrefs.mine[pt.id];
+  bar.innerHTML = `<button class="pill${me ? ' on' : ''}" id="b-roles">${me ? 'Ben: ' + esc(titleCase(me)) : 'Karakterini seç'}</button>` +
+    S.parts.filter(p => p.id >= 0).map(p => {
+      const m = S.docPrefs.mine[p.id];
+      return `<button class="pill${pt && pt.id === p.id ? ' here' : ''}" data-sec="${p.id}">${esc(titleCase(p.title))}${m ? ' · ' + esc(titleCase(m)) : ''}</button>`;
+    }).join('');
   bar.onclick = e => {
     if (e.target.id === 'b-roles') return openRoles();
     const sec = e.target.closest('[data-sec]');
@@ -341,12 +403,11 @@ function buildQueue() {
   S.items = items;
 }
 
-function itemText(it) {
+function itemText(it, spoken) {
   if (it.text) return it.text;
   const b = S.doc.blocks[it.b];
-  if (it.s === 'all') return b.text;
-  const r = b.sents[it.s];
-  return b.text.slice(r.s, r.e);
+  const [s, e] = it.s === 'all' ? [0, b.text.length] : [b.sents[it.s].s, b.sents[it.s].e];
+  return spoken && !settings.parens ? withoutParens(b, s, e) : b.text.slice(s, e);
 }
 
 /* ---------------- Vurgulama ---------------- */
@@ -363,6 +424,8 @@ function highlight(scroll = true) {
   sEls.filter(Boolean).forEach(e => { e.classList.add('cur'); curEls.push(e); });
   if (scroll) scrollToCur();
   updateWhere();
+  const pt = partAtPos();
+  if (pt && pt.id !== S._lastPart) { S._lastPart = pt.id; renderRolebar(); }
 }
 function scrollToCur(instant) {
   const it = S.items[S.pos];
@@ -463,9 +526,11 @@ async function loop() {
         await sleep((600 + words * 420) / settings.rate);
         if (my !== S.run) return;
       }
+    } else if (!/[\p{L}\p{N}]/u.test(itemText(it, true))) {
+      // Tamamı parantez içi: atla
     } else {
       const v = voiceFor(it.who);
-      const ok = await tts.say(S.say(text), {
+      const ok = await tts.say(S.say(itemText(it, true)), {
         voice: v.voice, pitch: v.pitch,
         rate: settings.rate * v.rate * (it.dir ? 1.05 : 1),
         volume: it.dir ? 0.85 : 1,
@@ -520,18 +585,24 @@ function openSections() {
   sh => sh.onclick = e => { const b = e.target.closest('[data-id]'); if (b) goSection(+b.dataset.id); });
 }
 
-function openRoles() {
-  const chars = S.doc.characters;
+function openRoles(partId) {
+  if (!S.parts.length) return toast('Bu metinde karakter bulunamadı.');
+  let pid = partId ?? partAtPos().id;
   const draw = sh => {
+    const pt = S.parts.find(p => p.id === pid) || S.parts[0];
+    const me = S.docPrefs.mine[pt.id];
     sh.innerHTML = `<div class="grab"></div><h3>Karakterini seç</h3>
-      <p class="sub">Seçtiğin karakterin replikleri gelince uygulama susar, sen söylersin. Birden fazla seçebilirsin. Kadın/erkek sesini de buradan düzeltebilirsin.</p>
-      ${chars.map(c => `<div class="char">
+      <p class="sub">Her katta bir karakter seçebilirsin. Senin repliklerin gelince uygulama susar, sen söylersin.</p>
+      ${S.parts.length > 1 ? `<div class="rolebar" style="padding:0 18px 12px">${S.parts.map(p => `<button class="pill${p.id === pt.id ? ' on' : ''}" data-part="${p.id}">${esc(titleCase(p.title))}${S.docPrefs.mine[p.id] ? ' ✓' : ''}</button>`).join('')}</div>` : ''}
+      ${pt.chars.map(c => `<div class="char">
         <span class="dot" style="background:${colorOf(c.name)}"></span>
         <span class="nm">${esc(titleCase(c.name))}<small>${c.lines} replik</small></span>
         <button class="test" data-test="${esc(c.name)}" aria-label="Sesi dene">🔊</button>
         <span class="g"><button data-g="F" data-n="${esc(c.name)}" class="${genderOf(c.name) === 'F' ? 'on' : ''}">K</button><button data-g="M" data-n="${esc(c.name)}" class="${genderOf(c.name) === 'M' ? 'on' : ''}">E</button></span>
-        <button class="me${S.docPrefs.mine.includes(c.name) ? ' on' : ''}" data-me="${esc(c.name)}">${S.docPrefs.mine.includes(c.name) ? 'Benim' : 'Seç'}</button>
+        <button class="me${me === c.name ? ' on' : ''}" data-me="${esc(c.name)}">${me === c.name ? 'Benim' : 'Seç'}</button>
       </div>`).join('')}
+      <div class="char"><span class="nm" style="font-weight:400;color:var(--muted)">Bu katta rolüm yok, sadece dinleyeceğim</span>
+        <button class="me${!me ? ' on' : ''}" data-me="-">${!me ? 'Seçili' : 'Seç'}</button></div>
       <div class="grp"><span class="lbl">Sıram gelince</span>
         <div class="seg" id="seg-my">
           <button data-v="dur" class="${settings.myMode === 'dur' ? 'on' : ''}">Beklesin</button>
@@ -546,9 +617,10 @@ function openRoles() {
     draw(sh);
     sh.onclick = e => {
       const t = e.target.closest('button, input'); if (!t) return;
+      if (t.dataset.part != null) { pid = +t.dataset.part; draw(sh); return; }
       if (t.dataset.me) {
-        const n = t.dataset.me, m = S.docPrefs.mine;
-        S.docPrefs.mine = m.includes(n) ? m.filter(x => x !== n) : [...m, n];
+        if (t.dataset.me === '-' || S.docPrefs.mine[pid] === t.dataset.me) delete S.docPrefs.mine[pid];
+        else S.docPrefs.mine[pid] = t.dataset.me; // tek seçim: öncekinin yerine geçer
       } else if (t.dataset.g) {
         S.docPrefs.gender[t.dataset.n] = t.dataset.g;
       } else if (t.dataset.test) {
@@ -606,7 +678,8 @@ function openSettings() {
       <div class="seg" id="seg-dir"><button data-v="oku" class="${settings.dirs === 'oku' ? 'on' : ''}">Anlatıcı okusun</button><button data-v="atla" class="${settings.dirs === 'atla' ? 'on' : ''}">Atla</button></div>
       <label class="tog" style="margin-top:8px">Karakter adlarını da oku<input type="checkbox" id="t-names" ${settings.names ? 'checked' : ''}></label>
       <button class="btn" style="width:100%;margin-top:8px" id="b-roles2">Karakterim ve sesler…</button></div>` : ''}
-    <div class="grp"><label class="tog">Başlıkları oku<input type="checkbox" id="t-head" ${settings.headings ? 'checked' : ''}></label></div>
+    <div class="grp"><label class="tog">Parantez içlerini oku<input type="checkbox" id="t-par" ${settings.parens ? 'checked' : ''}></label>
+      <label class="tog">Başlıkları oku<input type="checkbox" id="t-head" ${settings.headings ? 'checked' : ''}></label></div>
     <div class="grp"><span class="lbl">Metin türü</span>
       <div class="seg" id="seg-kind"><button data-v="play" class="${isPlay ? 'on' : ''}">Tiyatro</button><button data-v="text" class="${!isPlay ? 'on' : ''}">Düz metin</button></div>
       <p class="sub" style="padding:0;margin-top:6px">Otomatik algılanır; yanlışsa buradan değiştir.</p></div>
@@ -634,6 +707,7 @@ function openSettings() {
         return;
       }
       if (t.id === 't-names') { settings.names = t.checked; saveSettings(); applyPrefs(); }
+      if (t.id === 't-par') { settings.parens = t.checked; saveSettings(); document.body.classList.toggle('noparen', !settings.parens); if (S.playing) jump(S.pos, true); }
       if (t.id === 't-head') { settings.headings = t.checked; saveSettings(); applyPrefs(); }
       if (t.id === 'b-roles2') openRoles();
     };
@@ -673,6 +747,7 @@ async function route() {
 
 window.addEventListener('hashchange', route);
 window.addEventListener('pagehide', () => { if (S.playing) savePos(); });
+document.body.classList.toggle('noparen', !settings.parens);
 route();
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
