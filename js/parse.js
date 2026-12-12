@@ -180,6 +180,18 @@ export function parseDoc(paras, opts = {}) {
       const prev = blocks[blocks.length - 1];
       if (prev && prev.type === 'h') { prev.time = t.replace(/[()[\]\s]/g, ''); return; }
     }
+    // İki satıra bölünmüş başlık: "Hikâye 2: Kendi vakfına dava" + "açan adam (16:35–18:05)"
+    {
+      const prev = blocks[blocks.length - 1];
+      const pp = paras[i - 1];
+      if (prev && prev.type === 'h' && !prev.time && pp && prev._src === i - 1 &&
+          /^\p{Ll}/u.test(t) && t.length < 60 && Math.abs((p.rel || 1) - (pp.rel || 1)) < 0.05) {
+        prev.text = (prev.text + ' ' + t.replace(TIMESTAMP, '').trim()).trim();
+        const m = t.match(TIMESTAMP);
+        if (m) prev.time = m[0].replace(/[()[\]\s]/g, '');
+        return;
+      }
+    }
     const nextTs = paras[i + 1] && TS_ONLY.test(paras[i + 1].t);
     const tsHeading = (TIMESTAMP.test(t) || nextTs) && t.length < 120;
     const isHeading = (p.rel >= 1.15 && t.length < 90) || tsHeading ||
@@ -229,7 +241,7 @@ export function parseDoc(paras, opts = {}) {
     }
 
     if (isHeading) {
-      blocks.push({ type: 'h', text: t.replace(TIMESTAMP, '').trim(), time: (t.match(TIMESTAMP) || [''])[0].replace(/[()[\]\s]/g, ''), level: p.rel >= 1.4 ? 1 : 2 });
+      blocks.push({ type: 'h', text: t.replace(TIMESTAMP, '').trim(), time: (t.match(TIMESTAMP) || [''])[0].replace(/[()[\]\s]/g, ''), level: p.rel >= 1.4 ? 1 : 2, _src: i });
       return;
     }
 
