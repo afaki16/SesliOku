@@ -226,7 +226,7 @@ async function renderReader({ paras, title, key, meta }) {
 }
 
 function charOf(name) { return S.doc.characters.find(c => c.name === name) || S.doc.cast.find(c => c.name === name); }
-function genderOf(name) { return S.docPrefs.gender[name] || charOf(name)?.gender || 'M'; }
+function genderOf(name) { return charOf(name)?.gender || 'M'; } // metinden otomatik, değiştirilemez
 function colorOf(name) {
   const i = S.doc.characters.findIndex(c => c.name === name);
   return COLORS[(i < 0 ? hash(name) : i) % COLORS.length];
@@ -358,7 +358,7 @@ function renderRolebar() {
 /* ---------------- Okuma sırası ---------------- */
 function voiceFor(who) {
   const vs = tts.getVoices();
-  const vF = tts.findVoice(settings.voiceF, 'F'), vM = tts.findVoice(settings.voiceM, 'M');
+  const vF = tts.defaultVoice('F'), vM = tts.defaultVoice('M');
   if (!who || who === '*') return { voice: narratorVoice(vF, vM), pitch: 1, rate: 1 };
   const g = genderOf(who);
   const voice = g === 'F' ? vF : vM;
@@ -596,9 +596,8 @@ function openRoles(partId) {
       ${S.parts.length > 1 ? `<div class="rolebar" style="padding:0 18px 12px">${S.parts.map(p => `<button class="pill${p.id === pt.id ? ' on' : ''}" data-part="${p.id}">${esc(titleCase(p.title))}${S.docPrefs.mine[p.id] ? ' ✓' : ''}</button>`).join('')}</div>` : ''}
       ${pt.chars.map(c => `<div class="char">
         <span class="dot" style="background:${colorOf(c.name)}"></span>
-        <span class="nm">${esc(titleCase(c.name))}<small>${c.lines} replik</small></span>
+        <span class="nm">${esc(titleCase(c.name))}<small>${c.lines} replik · ${genderOf(c.name) === 'F' ? 'kadın sesi' : 'erkek sesi'}</small></span>
         <button class="test" data-test="${esc(c.name)}" aria-label="Sesi dene">🔊</button>
-        <span class="g"><button data-g="F" data-n="${esc(c.name)}" class="${genderOf(c.name) === 'F' ? 'on' : ''}">K</button><button data-g="M" data-n="${esc(c.name)}" class="${genderOf(c.name) === 'M' ? 'on' : ''}">E</button></span>
         <button class="me${me === c.name ? ' on' : ''}" data-me="${esc(c.name)}">${me === c.name ? 'Benim' : 'Seç'}</button>
       </div>`).join('')}
       <div class="char"><span class="nm" style="font-weight:400;color:var(--muted)">Bu katta rolüm yok, sadece dinleyeceğim</span>
@@ -621,8 +620,6 @@ function openRoles(partId) {
       if (t.dataset.me) {
         if (t.dataset.me === '-' || S.docPrefs.mine[pid] === t.dataset.me) delete S.docPrefs.mine[pid];
         else S.docPrefs.mine[pid] = t.dataset.me; // tek seçim: öncekinin yerine geçer
-      } else if (t.dataset.g) {
-        S.docPrefs.gender[t.dataset.n] = t.dataset.g;
       } else if (t.dataset.test) {
         const v = voiceFor(t.dataset.test);
         tts.stop(); tts.say('Merhaba, ben ' + titleCase(t.dataset.test) + '.', { voice: v.voice, pitch: v.pitch, rate: settings.rate * v.rate });
@@ -669,10 +666,8 @@ function openSettings() {
     <div class="grp"><label class="lbl" for="r-rate">Hız: <span id="rate-v">${settings.rate.toFixed(2)}×</span></label>
       <input type="range" id="r-rate" min="0.6" max="1.8" step="0.05" value="${settings.rate}"></div>
     <div class="grp"><span class="lbl">Sesler</span>
-      ${isPlay ? `<div class="vrow"><span>Kadın</span><select id="v-F">${opts(settings.voiceF, 'F')}</select><button class="icon-btn" data-try="F">🔊</button></div>
-      <div class="vrow"><span>Erkek</span><select id="v-M">${opts(settings.voiceM, 'M')}</select><button class="icon-btn" data-try="M">🔊</button></div>` : ''}
       <div class="vrow"><span>${isPlay ? 'Anlatıcı' : 'Okuyucu'}</span><select id="v-N">${opts(settings.voiceN, 'N')}</select><button class="icon-btn" data-try="N">🔊</button></div>
-      ${isPlay && vs.length <= 1 ? '<p class="sub" style="padding:0">Telefonunda tek Türkçe ses var; kadın ve erkek karakterler ses tonuyla ayrılır.</p>' : ''}
+      ${isPlay ? `<p class="sub" style="padding:0">Kadın karakterleri kadın sesi, erkek karakterleri erkek sesi okur.${vs.length <= 1 ? ' Telefonunda tek Türkçe ses olduğu için ses tonuyla ayrılırlar.' : ''}</p>` : ''}
     </div>
     ${isPlay ? `<div class="grp"><span class="lbl">Sahne yönergeleri</span>
       <div class="seg" id="seg-dir"><button data-v="oku" class="${settings.dirs === 'oku' ? 'on' : ''}">Anlatıcı okusun</button><button data-v="atla" class="${settings.dirs === 'atla' ? 'on' : ''}">Atla</button></div>
