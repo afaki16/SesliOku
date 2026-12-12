@@ -1,0 +1,19 @@
+{
+  "name": "seslioku",
+  "version": "1.0.0",
+  "description": "Tiyatro ve okuma metinlerini sesli dinleme uygulaması",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "serve": "node tools/build.mjs && node tools/serve.mjs"
+  },
+  "type": "module",
+  "dependencies": {
+    "mammoth": "^1.13.1",
+    "pdfjs-dist": "^4.10.38"
+  },
+  "devDependencies": {
+    "linkedom": "^0.18.15",
+    "pdf-lib": "^1.17.1"
+  },
+  "private": true
+}

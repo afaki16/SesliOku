@@ -1,0 +1,49 @@
+# SesliOku
+
+Tiyatro metinlerini ve okuma metinlerini telefonda sesli dinleme uygulaması. Ücretsizdir ve sunucu gerektirmez. Seslendirmeyi telefonun kendi Türkçe sesi yapar.
+
+- **Tiyatro:** herkes kendi karakterini seçer. O karakterin replikleri gelince uygulama susar, kişi kendisi söyler. Diğer karakterleri uygulama okur:
+  - kadın karakterler kadın sesiyle, erkekler erkek sesiyle okunur
+  - sahne yönergeleri anlatıcı sesiyle okunur ya da atlanır.
+- **Okuma metinleri:**
+  - Baştaki "Okunuşlar" tablosu okurken otomatik uygulanır.
+  - Sayfa altları, zaman damgaları ve etiketler (STAND-UP, DIŞ SES…) okunmaz.
+- **Kendi metnin:** herkes kendi PDF, Word veya TXT dosyasını yükleyebilir ya da metin yapıştırabilir. Bu dosyalar kişinin telefonunda kalır, siteye yüklenmez.
+
+## Yeni metin yayınlamak (sadece sen)
+
+Siteyi yalnızca bu GitHub deposunun sahibi değiştirebilir. Diğer insanlar sadece okur.
+
+1. github.com'da depoyu aç. Bu telefondan da olur.
+2. Klasörü seç:
+   - `icerik/tiyatro`: tiyatro metinleri
+   - `icerik/okuma`: haftalık okuma metinleri
+3. **Add file → Upload files** ile PDF'i (veya .docx / .txt) yükle, ardından **Commit changes**.
+4. 1-2 dakika içinde site kendini günceller.
+
+- **Dosya adı = sitede görünen başlık.** Örnek: `Bursa 4 — Osmanlı'da Ticaret.pdf`
+- **Eski metni kaldırmak:** dosyayı aç, **⋯ → Delete file**.
+- **Metni güncellemek:** aynı adla yeniden yükle. İnsanların kaldığı yer sıfırlanır.
+- **Okuma metinleri** yeniden eskiye sıralanır ve en yenisinde "Yeni" etiketi görünür.
+
+## Metin hazırlarken ipuçları
+
+- **Tiyatro:**
+  - Replikler `KARAKTER: söz` biçiminde olmalı (büyük harfle ad, ardından iki nokta).
+  - Sahne yönergeleri *italik* yazılmalı.
+  - Bir "KARAKTERLER" bölümü varsa ve tanımlarda "…bir kadın" ya da "…bir adam" geçiyorsa, cinsiyet oradan otomatik anlaşılır.
+- **Okuma metni:** "Okunuşlar" başlığı altında her satıra `Yazılış: okunuş` yaz.
+- **PDF:** taranmış (fotoğraf) PDF okunamaz. Word'den "PDF olarak kaydet" ile çıkan dosyalar sorunsuzdur.
+
+## Yerelde deneme (bilgisayarda)
+
+```
+npm install
+npm run serve      # http://localhost:5173
+```
+
+Bir PDF'in sadece bazı sayfalarını almak için:
+
+```
+node tools/kes.mjs girdi.pdf cikti.pdf 1 15
+```
