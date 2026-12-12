@@ -30,6 +30,25 @@ jobs:
           cache: npm
       - run: npm ci
       - run: node tools/build.mjs
+      # Cümle sesleri: önceden üretilenler önbellekten gelir, sadece yeni/değişen cümleler seslendirilir
+      - uses: actions/cache/restore@v4
+        with:
+          path: .ses-cache
+          key: ses-${{ github.sha }}
+          restore-keys: ses-
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install edge-tts==7.4.2
+      - run: python tools/seslendir.py
+        env:
+          PYTHONIOENCODING: utf-8
+          SES_PARALEL: '12'
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: .ses-cache
+          key: ses-${{ github.sha }}
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

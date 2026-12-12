@@ -122,6 +122,28 @@ function parsePronLines(rawLines) {
   return out;
 }
 
+// Parantez içi aralıklarını bul (cümle sınırlarını aşsa bile)
+export function parenRanges(text) {
+  const out = []; let depth = 0, st = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '(' || c === '[') { if (!depth++) st = i; }
+    else if ((c === ')' || c === ']') && depth) { if (!--depth) out.push([st, i + 1]); }
+  }
+  if (depth) out.push([st, text.length]);
+  return out;
+}
+export function withoutParens(b, s, e) {
+  const rs = b._pr ||= parenRanges(b.text);
+  let out = '', i = s;
+  for (const [a, z] of rs) {
+    if (z <= s || a >= e) continue;
+    out += b.text.slice(i, Math.max(i, a)); i = Math.max(i, z);
+  }
+  return (out + b.text.slice(Math.min(i, e), e)).replace(/\s+([,.!?;:])/g, '$1').replace(/\s{2,}/g, ' ').trim();
+}
+
+
 export function makePronouncer(pairs) {
   if (!pairs.length) return t => t;
   const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/['’]/g, "['’]");

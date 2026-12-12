@@ -1,5 +1,5 @@
 import { extractFromBuffer, extractText } from './extract.js';
-import { parseDoc, makePronouncer } from './parse.js';
+import { parseDoc, makePronouncer, parenRanges, withoutParens } from './parse.js';
 import * as tts from './speak.js';
 
 const $app = document.getElementById('app');
@@ -175,6 +175,7 @@ async function renderReader({ paras, title, key, meta }) {
   if (title) S.doc.title = title;
   else if (S.doc.title === 'Metin' && paras[0]) S.doc.title = paras[0].t.length > 50 ? paras[0].t.slice(0, 48) + '…' : paras[0].t;
   S.say = makePronouncer(S.doc.pron);
+  S.audio = meta && meta.sesMap && meta.sesMap.kind === S.doc.kind ? meta.sesMap : null;
   document.title = S.doc.title + ' · SesliOku';
   const isPlay = S.doc.kind === 'play';
 
@@ -255,27 +256,6 @@ function partAtPos() {
   const it = S.items[S.pos];
   const id = it ? S.partOf[it.b] : (S.parts[0] && S.parts[0].id);
   return S.parts.find(p => p.id === id) || S.parts[0];
-}
-
-// Parantez içi aralıklarını bul (cümle sınırlarını aşsa bile)
-function parenRanges(text) {
-  const out = []; let depth = 0, st = 0;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (c === '(' || c === '[') { if (!depth++) st = i; }
-    else if ((c === ')' || c === ']') && depth) { if (!--depth) out.push([st, i + 1]); }
-  }
-  if (depth) out.push([st, text.length]);
-  return out;
-}
-function withoutParens(b, s, e) {
-  const rs = b._pr ||= parenRanges(b.text);
-  let out = '', i = s;
-  for (const [a, z] of rs) {
-    if (z <= s || a >= e) continue;
-    out += b.text.slice(i, Math.max(i, a)); i = Math.max(i, z);
-  }
-  return (out + b.text.slice(Math.min(i, e), e)).replace(/\s+([,.!?;:])/g, '$1').replace(/\s{2,}/g, ' ').trim();
 }
 
 function sentHTML(b) {
@@ -391,7 +371,7 @@ function buildQueue() {
     } else if (b.type === 'line') {
       const who = b.speakers[0];
       if (isMine(b) && settings.myMode !== 'oku') { items.push({ b: b.id, s: 'all', who, mine: true }); continue; }
-      if (settings.names && who !== '*') items.push({ b: b.id, s: -1, who: null, text: titleCase(b.speakers.join(' ve ')) + '.' });
+      if (settings.names && who !== '*') items.push({ b: b.id, s: -1, who: null, nameKey: b.speakers.join(' / '), text: titleCase(b.speakers.join(' ve ')) + '.' });
       b.sents.forEach((r, s) => items.push({ b: b.id, s, who }));
     } else if (b.type === 'dir') {
       if (settings.dirs === 'atla') continue;
@@ -454,6 +434,53 @@ function updateWhere() {
   if (pb) { pb.innerHTML = S.playing ? ICON.pause : ICON.play; pb.setAttribute('aria-label', S.playing ? 'Duraklat' : 'Oynat'); }
 }
 
+/* ---------------- Hazır sesler (yayınlanan metinler) ---------------- */
+// Kadın karakterler Emel, erkekler Ahmet sesiyle önceden seslendirildi (tools/seslendir.py)
+function audioUrl(it) {
+  if (!S.audio) return null;
+  let h;
+  if (it.s === -1) h = S.audio.n[it.nameKey];
+  else {
+    const e = S.audio.a[`${it.b}:${it.s}`];
+    h = Array.isArray(e) ? e[settings.parens ? 0 : 1] : e;
+  }
+  return h ? 'ses/' + h + '.mp3' : null;
+}
+const au = new Audio();
+au.preload = 'auto';
+let auDone = null;
+function playAudio(url, { volume = 1 } = {}) {
+  return new Promise(res => {
+    stopAudio();
+    let fin = false;
+    const finish = ok => { if (fin) return; fin = true; au.onended = au.onerror = null; auDone = null; res(ok); };
+    auDone = finish;
+    au.onended = () => finish(true);
+    au.onerror = () => finish(false);
+    au.src = url;
+    au.volume = volume;
+    au.preservesPitch = true;
+    au.playbackRate = settings.rate;
+    const p = au.play();
+    if (p) p.catch(() => finish(false));
+  });
+}
+function stopAudio() {
+  try { au.pause(); } catch { /* */ }
+  if (auDone) auDone(false);
+}
+const preloaded = new Map();
+function preloadNext() {
+  for (let k = 1; k <= 3; k++) {
+    const nx = S.items[S.pos + k];
+    const url = nx && !nx.mine && audioUrl(nx);
+    if (url && !preloaded.has(url)) {
+      const a = new Audio(); a.preload = 'auto'; a.src = url; preloaded.set(url, a);
+      if (preloaded.size > 12) preloaded.delete(preloaded.keys().next().value);
+    }
+  }
+}
+
 /* ---------------- Oynatma ---------------- */
 async function wakeOn() {
   try { if ('wakeLock' in navigator && !S.wake) { S.wake = await navigator.wakeLock.request('screen'); S.wake.addEventListener('release', () => { S.wake = null; }); } } catch { /* izin yok */ }
@@ -469,15 +496,15 @@ function play() {
   if (!S.items.length) return toast('Okunacak bir şey yok.');
   if (S.pos >= S.items.length) S.pos = 0;
   tts.unlock();
-  if (!tts.getVoices().length) toast('Türkçe ses bulunamadı; varsayılan ses kullanılacak. Telefon ayarlarından Türkçe ses indirebilirsin.', 5000);
+  if (!S.audio && !tts.getVoices().length) toast('Türkçe ses bulunamadı; varsayılan ses kullanılacak. Telefon ayarlarından Türkçe ses indirebilirsin.', 5000);
   S.playing = true; wakeOn(); updateWhere();
   loop();
 }
 function pause() {
-  S.playing = false; S.run++; tts.stop(); hideTurn(); wakeOff(); updateWhere(); savePos();
+  S.playing = false; S.run++; tts.stop(); stopAudio(); hideTurn(); wakeOff(); updateWhere(); savePos();
 }
 function stopAll() {
-  S.playing = false; S.run++; tts.stop(); hideTurn(); wakeOff(); closeSheet();
+  S.playing = false; S.run++; tts.stop(); stopAudio(); hideTurn(); wakeOff(); closeSheet();
 }
 function savePos() {
   const it = S.items[S.pos];
@@ -485,7 +512,7 @@ function savePos() {
 }
 function jump(i, andPlay) {
   const was = S.playing || andPlay;
-  S.run++; tts.stop(); hideTurn();
+  S.run++; tts.stop(); stopAudio(); hideTurn();
   S.pos = Math.max(0, Math.min(S.items.length - 1, i));
   highlight(true); savePos();
   if (was) { S.playing = true; wakeOn(); updateWhere(); loop(); }
@@ -529,12 +556,18 @@ async function loop() {
     } else if (!/[\p{L}\p{N}]/u.test(itemText(it, true))) {
       // Tamamı parantez içi: atla
     } else {
-      const v = voiceFor(it.who);
-      const ok = await tts.say(S.say(itemText(it, true)), {
-        voice: v.voice, pitch: v.pitch,
-        rate: settings.rate * v.rate * (it.dir ? 1.05 : 1),
-        volume: it.dir ? 0.85 : 1,
-      });
+      const url = audioUrl(it);
+      preloadNext();
+      let ok = url ? await playAudio(url, { volume: it.dir ? 0.85 : 1 }) : false;
+      if (my !== S.run) return;
+      if (!ok) { // hazır ses yoksa (ya da yüklenemediyse) telefonun sesiyle oku
+        const v = voiceFor(it.who);
+        ok = await tts.say(S.say(itemText(it, true)), {
+          voice: v.voice, pitch: v.pitch,
+          rate: settings.rate * v.rate * (it.dir ? 1.05 : 1),
+          volume: it.dir ? 0.85 : 1,
+        });
+      }
       if (my !== S.run) return;
       if (!ok) { await sleep(50); }
       // Replikler arasında doğal bir nefes
@@ -621,8 +654,7 @@ function openRoles(partId) {
         if (t.dataset.me === '-' || S.docPrefs.mine[pid] === t.dataset.me) delete S.docPrefs.mine[pid];
         else S.docPrefs.mine[pid] = t.dataset.me; // tek seçim: öncekinin yerine geçer
       } else if (t.dataset.test) {
-        const v = voiceFor(t.dataset.test);
-        tts.stop(); tts.say('Merhaba, ben ' + titleCase(t.dataset.test) + '.', { voice: v.voice, pitch: v.pitch, rate: settings.rate * v.rate });
+        tryCharVoice(t.dataset.test);
         return;
       } else if (t.dataset.v) {
         settings.myMode = t.dataset.v; saveSettings();
@@ -637,11 +669,21 @@ function openRoles(partId) {
   });
 }
 
+// Karakterin sesini dinlet: hazır ses varsa ilk repliği, yoksa telefonun sesi
+function tryCharVoice(name) {
+  tts.stop(); stopAudio();
+  const b = S.doc.blocks.find(x => x.type === 'line' && x.speakers[0] === name);
+  const url = b && audioUrl({ b: b.id, s: 0 });
+  if (url) { playAudio(url); return; }
+  const v = voiceFor(name);
+  tts.say('Merhaba, ben ' + titleCase(name) + '.', { voice: v.voice, pitch: v.pitch, rate: settings.rate * v.rate });
+}
+
 function applyPrefs() {
   const it = S.items[S.pos];
   const keep = it ? { b: it.b, s: it.s } : null;
   const was = S.playing;
-  if (was) { S.run++; tts.stop(); hideTurn(); }
+  if (was) { S.run++; tts.stop(); stopAudio(); hideTurn(); }
   const y = window.scrollY;
   renderDoc(); renderRolebar(); buildQueue();
   window.scrollTo(0, y);
@@ -665,10 +707,10 @@ function openSettings() {
   sheet(`<h3>Ayarlar</h3><p class="sub">${vs.length ? vs.length + ' Türkçe ses bulundu.' : 'Türkçe ses bulunamadı. Telefon ayarlarından (Metin okuma / Konuşma) Türkçe ses indirebilirsin.'}</p>
     <div class="grp"><label class="lbl" for="r-rate">Hız: <span id="rate-v">${settings.rate.toFixed(2)}×</span></label>
       <input type="range" id="r-rate" min="0.6" max="1.8" step="0.05" value="${settings.rate}"></div>
-    <div class="grp"><span class="lbl">Sesler</span>
+    ${S.audio ? `<div class="grp"><span class="lbl">Sesler</span><p class="sub" style="padding:0;margin:0">${isPlay ? 'Bu metin hazır doğal seslerle okunur: kadın karakterler Emel, erkek karakterler Ahmet sesiyle, sahne yönergeleri anlatıcı sesiyle.' : 'Bu metin hazır doğal sesle (Emel) okunur.'}</p></div>` : `<div class="grp"><span class="lbl">Sesler</span>
       <div class="vrow"><span>${isPlay ? 'Anlatıcı' : 'Okuyucu'}</span><select id="v-N">${opts(settings.voiceN, 'N')}</select><button class="icon-btn" data-try="N">🔊</button></div>
       ${isPlay ? `<p class="sub" style="padding:0">Kadın karakterleri kadın sesi, erkek karakterleri erkek sesi okur.${vs.length <= 1 ? ' Telefonunda tek Türkçe ses olduğu için ses tonuyla ayrılırlar.' : ''}</p>` : ''}
-    </div>
+    </div>`}
     ${isPlay ? `<div class="grp"><span class="lbl">Sahne yönergeleri</span>
       <div class="seg" id="seg-dir"><button data-v="oku" class="${settings.dirs === 'oku' ? 'on' : ''}">Anlatıcı okusun</button><button data-v="atla" class="${settings.dirs === 'atla' ? 'on' : ''}">Atla</button></div>
       <label class="tog" style="margin-top:8px">Karakter adlarını da oku<input type="checkbox" id="t-names" ${settings.names ? 'checked' : ''}></label>
@@ -721,8 +763,11 @@ async function route() {
     const meta = [...(cat.tiyatro || []), ...(cat.okuma || [])].find(x => x.id === id);
     if (!meta) { toast('Metin bulunamadı.'); location.hash = '#/'; return; }
     try {
-      const r = await fetch(meta.veri);
-      const paras = await r.json();
+      const [paras, sesMap] = await Promise.all([
+        fetch(meta.veri).then(r => r.json()),
+        meta.ses ? fetch(meta.ses).then(r => r.ok ? r.json() : null).catch(() => null) : null,
+      ]);
+      meta.sesMap = sesMap;
       await renderReader({ paras, title: meta.baslik, key: 'y:' + meta.id + ':' + (meta.surum || ''), meta });
     } catch {
       toast('Metin yüklenemedi. İnternet bağlantını kontrol et.', 4000); location.hash = '#/';

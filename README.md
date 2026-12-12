@@ -1,6 +1,10 @@
 # SesliOku
 
-Tiyatro metinlerini ve okuma metinlerini telefonda sesli dinleme uygulaması. Ücretsizdir ve sunucu gerektirmez. Seslendirmeyi telefonun kendi Türkçe sesi yapar.
+Tiyatro metinlerini ve okuma metinlerini telefonda sesli dinleme uygulaması. Ücretsizdir ve sunucu gerektirmez.
+
+**Sesler:**
+- **Senin yayınladığın metinler** yayın sırasında Microsoft'un doğal sesleriyle önceden seslendirilir: kadın karakterleri **Emel**, erkek karakterleri **Ahmet** okur. Böylece herkesin telefonunda aynı ses çıkar.
+- **Kişilerin kendi yüklediği metinler** telefonun kendi Türkçe sesiyle okunur.
 
 - **Tiyatro:** herkes kendi karakterini seçer. O karakterin replikleri gelince uygulama susar, kişi kendisi söyler. Diğer karakterleri uygulama okur:
   - kadın karakterler kadın sesiyle, erkekler erkek sesiyle okunur
@@ -19,7 +23,7 @@ Siteyi yalnızca bu GitHub deposunun sahibi değiştirebilir. Diğer insanlar sa
    - `icerik/tiyatro`: tiyatro metinleri
    - `icerik/okuma`: haftalık okuma metinleri
 3. **Add file → Upload files** ile PDF'i (veya .docx / .txt) yükle, ardından **Commit changes**.
-4. 1-2 dakika içinde site kendini günceller.
+4. Birkaç dakika içinde site kendini günceller. Yeni cümleler o sırada seslendirilir; uzun bir oyunun ilk yüklemesi 15-30 dakika sürebilir. GitHub'da **Actions** sekmesinden ilerlemeyi görebilirsin.
 
 - **Dosya adı = sitede görünen başlık.** Örnek: `Bursa 4 — Osmanlı'da Ticaret.pdf`
 - **Eski metni kaldırmak:** dosyayı aç, **⋯ → Delete file**.
@@ -39,7 +43,8 @@ Siteyi yalnızca bu GitHub deposunun sahibi değiştirebilir. Diğer insanlar sa
 
 ```
 npm install
-npm run serve      # http://localhost:5173
+pip install edge-tts
+node tools/build.mjs && python tools/seslendir.py && node tools/serve.mjs   # http://localhost:5173
 ```
 
 Bir PDF'in sadece bazı sayfalarını almak için:

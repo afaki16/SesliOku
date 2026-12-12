@@ -4,7 +4,7 @@
   "description": "Tiyatro ve okuma metinlerini sesli dinleme uygulaması",
   "scripts": {
     "build": "node tools/build.mjs",
-    "serve": "node tools/build.mjs && node tools/serve.mjs"
+    "serve": "node tools/build.mjs && python tools/seslendir.py && node tools/serve.mjs"
   },
   "type": "module",
   "dependencies": {
