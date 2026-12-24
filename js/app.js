@@ -214,6 +214,7 @@ async function renderReader({ paras, title, key, meta }) {
   renderDoc();
   if (isPlay) renderRolebar();
   buildQueue();
+  loadTrack();
   const saved = store.get('konum:' + key, null);
   if (saved) {
     const i = S.items.findIndex(it => it.b >= saved.b && (it.b > saved.b || it.s >= saved.s));
@@ -455,6 +456,7 @@ function playAudio(url, { volume = 1 } = {}) {
     let fin = false;
     const finish = ok => { if (fin) return; fin = true; au.onended = au.onerror = null; auDone = null; res(ok); };
     auDone = finish;
+    au._tr = null;
     au.onended = () => finish(true);
     au.onerror = () => finish(false);
     au.src = url;
@@ -481,6 +483,77 @@ function preloadNext() {
   }
 }
 
+/* ---------------- Tek parça ses (okuma metinleri) ---------------- */
+// Metnin tamamı tek dosyadır; cümle zamanları vurgulama ve atlama için kullanılır.
+const tracks = new Map(); // h → { t: [sn], src, bozuk }
+function trackInfo() {
+  return S.audio?.tam?.[(settings.headings ? '1' : '0') + (settings.parens ? '1' : '0')] || null;
+}
+function loadTrack() {
+  const info = trackInfo();
+  if (!info) return null;
+  let tr = tracks.get(info.h);
+  if (tr) return tr;
+  tr = { t: null, src: `ses/${info.h}.mp3`, bozuk: false };
+  tr.idx = new Map(info.k.map((k, i) => [k, i]));
+  tr.hazir = fetch(`ses/${info.h}.json`).then(r => { if (!r.ok) throw 0; return r.json(); })
+    .then(t => { if (t.length !== info.k.length) throw 0; tr.t = t; })
+    .catch(() => { tr.bozuk = true; tracks.delete(info.h); });
+  // Arkada tamamını indir: atlamalar anında olur, internet kopsa da sürer
+  fetch(tr.src).then(r => { if (!r.ok) throw 0; return r.blob(); })
+    .then(b => { tr.blob = URL.createObjectURL(b); }).catch(() => { /* doğrudan adresten çalar */ });
+  tracks.set(info.h, tr);
+  return tr;
+}
+// Dönüş: 'bitti' | 'durdu' | 'yok' (çalınamadı → cümle cümle okumaya dön)
+async function playTrack(tr, my) {
+  if (!tr.t) await tr.hazir;
+  if (my !== S.run) return 'durdu';
+  if (!tr.t) return 'yok';
+  const yer = S.items.map(it => tr.idx.get(`${it.b}:${it.s}`) ?? -1);
+  let p = S.pos;
+  while (p < yer.length && yer[p] < 0) p++;
+  if (p >= yer.length) return 'bitti';
+  const bas = tr.t[yer[p]], son = tr.t[yer[p] + 1] ?? Infinity;
+  const ayni = au._tr === tr && au.src && !au.error;
+  // Duraklatıp devam edince kaldığı kelimeden sürer
+  const sur = ayni && !S.seek && au.currentTime >= bas && au.currentTime < son && !au.ended;
+  S.seek = false;
+  return new Promise(res => {
+    let fin = false, raf = 0;
+    const finish = r => {
+      if (fin) return; fin = true;
+      clearInterval(raf); au.onended = au.onerror = au.onpause = au.onloadedmetadata = null; auDone = null;
+      res(r);
+    };
+    auDone = () => finish('durdu');
+    au.onended = () => finish('bitti');
+    au.onerror = () => { au._tr = null; finish('yok'); };
+    if (!ayni) { au.src = tr.blob || tr.src; au._tr = tr; }
+    au.volume = 1; au.preservesPitch = true;
+    au.defaultPlaybackRate = au.playbackRate = settings.rate;
+    let hazir = sur;
+    const git = () => { au.currentTime = Math.max(0, bas - 0.05); hazir = true; };
+    if (!sur) { if (au.readyState >= 1) git(); else au.onloadedmetadata = git; }
+    const pr = au.play();
+    if (pr) pr.catch(() => finish('yok'));
+    // Telefon araması, kulaklık çıkması vb. sesi durdurursa düğme de güncellensin
+    au.onpause = () => { if (au.paused && !au.ended && !fin && my === S.run) pause(); };
+    raf = setInterval(() => {
+      if (!hazir || au.seeking) return;
+      const now = au.currentTime + 0.08;
+      let q = S.pos;
+      if (now < tr.t[yer[p]]) return;
+      while (q + 1 < yer.length && (yer[q + 1] < 0 || tr.t[yer[q + 1]] <= now)) q++;
+      if (q !== S.pos) { S.pos = q; highlight(true); savePos(); }
+    }, 100);
+  });
+}
+function setRate() {
+  if (!S.playing) return;
+  if (au._tr && auDone) au.playbackRate = settings.rate; else jump(S.pos, true);
+}
+
 /* ---------------- Oynatma ---------------- */
 async function wakeOn() {
   try { if ('wakeLock' in navigator && !S.wake) { S.wake = await navigator.wakeLock.request('screen'); S.wake.addEventListener('release', () => { S.wake = null; }); } } catch { /* izin yok */ }
@@ -495,7 +568,7 @@ function togglePlay() {
 function play() {
   if (!S.items.length) return toast('Okunacak bir şey yok.');
   if (S.pos >= S.items.length) S.pos = 0;
-  tts.unlock();
+  if (!loadTrack()) tts.unlock();
   if (!S.audio && !tts.getVoices().length) toast('Türkçe ses bulunamadı; varsayılan ses kullanılacak. Telefon ayarlarından Türkçe ses indirebilirsin.', 5000);
   S.playing = true; wakeOn(); updateWhere();
   loop();
@@ -514,6 +587,7 @@ function jump(i, andPlay) {
   const was = S.playing || andPlay;
   S.run++; tts.stop(); stopAudio(); hideTurn();
   S.pos = Math.max(0, Math.min(S.items.length - 1, i));
+  S.seek = true;
   highlight(true); savePos();
   if (was) { S.playing = true; wakeOn(); updateWhere(); loop(); }
 }
@@ -535,11 +609,18 @@ function cycleRate() {
   settings.rate = steps[(i + 1) % steps.length];
   saveSettings();
   document.getElementById('b-rate').textContent = settings.rate.toFixed(settings.rate * 10 % 1 ? 2 : 1) + '×';
-  if (S.playing) jump(S.pos, true);
+  setRate();
 }
 
 async function loop() {
   const my = ++S.run;
+  const tr = loadTrack();
+  if (tr) {
+    highlight(true);
+    const r = await playTrack(tr, my);
+    if (r === 'durdu' || my !== S.run) return;
+    if (r === 'bitti') S.pos = S.items.length;
+  }
   while (S.playing && my === S.run && S.pos < S.items.length) {
     const it = S.items[S.pos];
     highlight(true);
@@ -724,7 +805,7 @@ function openSettings() {
   sh => {
     const rr = sh.querySelector('#r-rate');
     rr.oninput = () => { settings.rate = +rr.value; sh.querySelector('#rate-v').textContent = settings.rate.toFixed(2) + '×'; document.getElementById('b-rate').textContent = settings.rate.toFixed(settings.rate * 10 % 1 ? 2 : 1) + '×'; };
-    rr.onchange = () => { saveSettings(); if (S.playing) jump(S.pos, true); };
+    rr.onchange = () => { saveSettings(); setRate(); };
     ['F', 'M', 'N'].forEach(k => { const s = sh.querySelector('#v-' + k); if (s) s.onchange = () => { settings['voice' + k] = s.value; saveSettings(); }; });
     sh.onclick = e => {
       const t = e.target.closest('button, input'); if (!t) return;

@@ -77,7 +77,30 @@ function planAudio(paras) {
       if (!(key in map.n)) map.n[key] = job(titleCase(b.speakers.join(' ve ')) + '.', NARRATOR);
     }
   }
+  if (!play) map.tam = planTrack(doc, say);
   return map;
+}
+// Okuma metni: baştan sona tek ses dosyası (cümle aralarında bekleme olmaz).
+// Anahtar = başlıklar okunsun mu + parantez içleri okunsun mu; "k" cümle sırası (blok:cümle).
+function planTrack(doc, say) {
+  const tam = {};
+  for (const bas of [0, 1]) for (const par of [0, 1]) {
+    const k = [], c = [];
+    for (const b of doc.blocks) {
+      if (!b.sents || (b.type === 'h' && !bas)) continue;
+      b.sents.forEach((r, i) => {
+        let t = say(par ? b.text.slice(r.s, r.e) : withoutParens(b, r.s, r.e)).replace(/\s+/g, ' ').trim();
+        if (!/[\p{L}\p{N}]/u.test(t)) return;
+        if (b.type === 'h' && !/[.!?…:]$/.test(t)) t += '.';
+        k.push(`${b.id}:${i}`); c.push([b.id, t]);
+      });
+    }
+    if (!c.length) continue;
+    const h = 'tam-' + crypto.createHash('sha1').update(JSON.stringify([2, READER, c])).digest('hex').slice(0, 16);
+    if (!jobs.has(h)) jobs.set(h, { h, cumleler: c, ...READER });
+    tam[`${bas}${par}`] = { h, k };
+  }
+  return tam;
 }
 const used = new Set();
 for (const kind of KINDS) {

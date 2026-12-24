@@ -10,6 +10,7 @@ Tiyatro metinlerini ve okuma metinlerini telefonda sesli dinleme uygulaması. Ü
   - kadın karakterler kadın sesiyle, erkekler erkek sesiyle okunur
   - sahne yönergeleri anlatıcı sesiyle okunur ya da atlanır.
 - **Okuma metinleri:**
+  - Metnin tamamı tek ses dosyasıdır; cümle aralarında beklemeden akar.
   - Baştaki "Okunuşlar" tablosu okurken otomatik uygulanır.
   - Sayfa altları, zaman damgaları ve etiketler (STAND-UP, DIŞ SES…) okunmaz.
 - **Kendi metnin:** herkes kendi PDF, Word veya TXT dosyasını yükleyebilir ya da metin yapıştırabilir. Bu dosyalar kişinin telefonunda kalır, siteye yüklenmez.

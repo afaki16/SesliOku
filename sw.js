@@ -13,6 +13,8 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
+  // Uzun ses dosyası parça parça (Range) istenirken araya girme; tam indirilen hâli aşağıda saklanır
+  if (url.pathname.includes('/ses/tam-') && e.request.headers.has('range')) return;
   const fresh = url.pathname.endsWith('/liste.json') || e.request.mode === 'navigate';
   if (fresh) {
     // Önce internet, yoksa önbellek
